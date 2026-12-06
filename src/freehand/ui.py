@@ -228,18 +228,18 @@ def age_str(ts: float, now: float | None = None) -> str:
     return f"{int(mins // 86400)}d ago"
 
 
-def tps_text(agent: Agent) -> str:
+def tps_text(meta: dict[str, Any]) -> str:
     """The last model call's generation speed: all output tokens over its latency, reasoning included."""
-    m = agent.meta
+    m = meta
     out, lat = m.get("last_output_tokens") or 0, m.get("last_latency_s") or 0
     if out and lat:
         return fmt_rate(out, lat)
     return ""
 
 
-def visible_tps_text(agent: Agent) -> str:
+def visible_tps_text(meta: dict[str, Any]) -> str:
     """The last reply's readable speed, without its reasoning tokens; "" when there is nothing to distinguish."""
-    m = agent.meta
+    m = meta
     out, lat = m.get("last_output_tokens") or 0, m.get("last_latency_s") or 0
     vis = out - (m.get("last_reasoning_tokens") or 0)
     if out and lat and vis > 0 and vis != out:
@@ -247,20 +247,20 @@ def visible_tps_text(agent: Agent) -> str:
     return ""
 
 
-def display_tps(agent: Agent, now: float | None = None) -> str:
+def display_tps(meta: dict[str, Any], now: float | None = None) -> str:
     """The footer's rate: the last call while fresh, else the labelled session average (older sessions only ever
     have the average). A stale last call would read as the current speed, which it no longer is."""
-    m = agent.meta
+    m = meta
     at = m.get("last_call_at") or 0
-    last = tps_text(agent)
+    last = tps_text(m)
     if last and at and (time.time() if now is None else now) - at <= 900:
         return last
-    return (avg_tps_text(agent) + " (avg)") if avg_tps_text(agent) else ""
+    return (avg_tps_text(m) + " (avg)") if avg_tps_text(m) else ""
 
 
-def avg_tps_text(agent: Agent) -> str:
+def avg_tps_text(meta: dict[str, Any]) -> str:
     """The session's average generation speed; the fallback on sessions from before per-call speed was tracked."""
-    m = agent.meta
+    m = meta
     out, lat = m.get("output_tokens") or 0, m.get("model_latency_s") or 0
     if out and lat:
         return fmt_rate(out, lat)
@@ -297,7 +297,7 @@ def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
     cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
     cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
-    last, avg, vis = tps_text(agent), avg_tps_text(agent), visible_tps_text(agent)
+    last, avg, vis = tps_text(m), avg_tps_text(m), visible_tps_text(m)
     if last:
         tps = f" · {last}" + (f" (avg {avg})" if avg and avg != last else "")
         tps += f" · {vis} visible" if vis and vis != last else ""
@@ -323,8 +323,8 @@ def footer_parts(agent: Agent) -> tuple[str, str]:
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
-    if agent.cfg.get("show_tps", True) and display_tps(agent):
-        after.append(display_tps(agent))
+    if agent.cfg.get("show_tps", True) and display_tps(m):
+        after.append(display_tps(m))
     return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)
 
 
@@ -1500,6 +1500,9 @@ class Interactive:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
         if not self.stopping:
             parts.append("esc to interrupt")
+        live = fmt_live(self.agent.live_tps())
+        if live:
+            parts.append(live)                             # first to go where the line is narrow
         doing = "Stopping" if self.stopping else r.doing()
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
             parts.pop()                                   # what is being done comes before the key and the count
