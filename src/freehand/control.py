@@ -309,6 +309,7 @@ class Controller:
                 "context_share": ui.context_share(self.agent), "cost": ui.cost_text(self.agent, long=False),
                 "tps": ui.tps_text(m), "avg_tps": ui.avg_tps_text(m),
                 "visible_tps": ui.visible_tps_text(m), "tps_at": m.get("last_call_at") or 0,
+                "last_ttft_s": m.get("last_ttft_s") or 0,
                 "live_tps": ui.fmt_live(self.agent.live_tps()) if self.busy else "",
                 "recent_tps": list(m.get("recent_tps") or [])[-12:],
                 "show_tps": bool(self.agent.cfg.get("show_tps", True)),
