@@ -533,8 +533,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                f"multi-turn tool + status round trip accepted ({meta['model_calls']} model calls)")
     from freehand import ui
     measured = ui.avg_tps_text(meta)
-    print(f"  tokens: input {meta['input_tokens']:,} (cached {meta['cached_tokens']:,}), output {meta['output_tokens']:,}"
-          + (f" · {measured} avg" if measured else ""))
+    print(f"  tokens: input {meta['input_tokens']:,} (cached {meta['cached_tokens']:,}), "
+          f"output {meta['output_tokens']:,}" + (f" · {measured} avg" if measured else ""))
     print("All checks passed." if ok and rc == 0 else "Some checks failed.")
     return 0 if ok and rc == 0 else 1
 

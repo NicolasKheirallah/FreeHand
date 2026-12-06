@@ -2518,7 +2518,8 @@ function drawTitle() {
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
   const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
   const speed = !busy && st && st.show_tps !== false && st.tps ? ` · ${st.tps}` : "";
-  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title}${speed} · Freehand` : "Freehand");
+  document.title = (busy ? "● " : unseen ? "✓ " : "")
+    + (st && st.title ? `${st.title}${speed} · Freehand` : "Freehand");
 }
 
 // The model and the effort of this session. Before there is one: those a session started here would get, or those
@@ -2669,7 +2670,8 @@ function drawModel() {
   // The last reply's generation speed, always with what it means: all output tokens over the call's latency,
   // reasoning included. The average covers the session; both come from completed calls, never a live estimate.
   const showSpeed = from.show_tps !== false;
-  const speed = from.tps ? `${from.tps}${from.avg_tps && from.avg_tps !== from.tps ? ` (avg ${from.avg_tps})` : ""}` : "";
+  const avg = from.avg_tps && from.avg_tps !== from.tps ? ` (avg ${from.avg_tps})` : "";
+  const speed = from.tps ? `${from.tps}${avg}` : "";
   const speedNote = !speed ? "" : `Generation speed: ${speed}`
     + (from.visible_tps && from.visible_tps !== from.tps ? ` (${from.visible_tps} visible)` : "")
     + (from.last_ttft_s ? `, first token ${from.last_ttft_s}s` : "");

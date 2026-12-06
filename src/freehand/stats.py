@@ -80,7 +80,8 @@ def freehand(since: float, by: dict[str, Totals]) -> None:
         cost = float(m.get("cost_usd") or 0) if m.get("cost_known", True) else None
         by.setdefault(f"Freehand|{model}", Totals()).add(
             s["id"], model, int(m.get("model_calls") or 0), int(m.get("input_tokens") or 0),
-            int(m.get("cached_tokens") or 0), int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0), cost, latency=float(m.get("model_latency_s") or 0))
+            int(m.get("cache_write_tokens") or 0), int(m.get("output_tokens") or 0), cost,
+            latency=float(m.get("model_latency_s") or 0))
 
 
 def codex(since: float, by: dict[str, Totals], root: Path | None = None) -> None:

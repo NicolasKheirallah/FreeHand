@@ -1146,8 +1146,10 @@
         const figures = el("div", "usage-figures");
         const stat = (label, n) => { const box = el("div", "usage-stat");
           box.append(el("span", "", label), el("b", "", n)); return box; };
-        const out = found.reduce((n, s) => n + (s.output || 0), 0), lat = found.reduce((n, s) => n + (s.latency || 0), 0);
-        const rate = out && lat ? (out / lat < 10 ? (out / lat).toFixed(1) : Math.round(out / lat).toString()) + " tok/s" : "—";
+        const out = found.reduce((n, s) => n + (s.output || 0), 0);
+        const lat = found.reduce((n, s) => n + (s.latency || 0), 0);
+        const n = out && lat ? out / lat : 0;
+        const rate = n ? (n < 10 ? n.toFixed(1) : Math.round(n).toString()) + " tok/s" : "—";
         figures.append(stat(tr("Conversations", "会话"), found.length.toLocaleString()),
           stat(tr("Per conversation", "平均每个会话"), found.length ? money(cost / found.length) : "—"),
           stat(tr("Input tokens", "输入 tokens"), tokens(found.reduce((n, s) => n + (s.input || 0), 0))),
