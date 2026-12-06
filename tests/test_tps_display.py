@@ -190,3 +190,19 @@ def test_live_rate_needs_a_second_of_text_and_goes_quiet(tmp_path):
     assert agent.live_tps() > 0
     agent._stream_last = time.time() - 6
     assert agent.live_tps() == 0.0                        # quiet for a while: no stale number
+
+
+def test_status_grid_lists_generation_speed(tmp_path, isolated_home):
+    import io
+    from prompt_toolkit.output import DummyOutput
+    from rich.console import Console
+    from freehand import session, ui
+    d = session.create(tmp_path, interactive=True)
+    app = ui.Interactive(d, tmp_path, pt_output=DummyOutput(), console=Console(file=io.StringIO(), width=120))
+    app.status()
+    assert "Generation speed" not in app.c.file.getvalue()
+    app.agent.account({"usage": {"input_tokens": 100, "output_tokens": 200,
+                                 "output_tokens_details": {"reasoning_tokens": 40}}, "_latency_s": 4.0})
+    app.status()
+    out = app.c.file.getvalue()
+    assert "Generation speed" in out and "50 tok/s" in out and "40 tok/s visible" in out

@@ -2385,6 +2385,14 @@ class Interactive:
                                      f"{m['transcript_edits']}")
         grid.add_row("Tokens", f"in {m['input_tokens']:,}{cached} · out {m['output_tokens']:,}" +
                      (f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""))
+        last, avg, vis = tps_text(m), avg_tps_text(m), visible_tps_text(m)
+        if last or avg:
+            speed = last or f"{avg} (avg)"
+            speed += f" (avg {avg})" if last and avg and avg != last else ""
+            speed += f" · {vis} visible" if vis and vis != (last or avg) else ""
+            speed += f" · first token {m['last_ttft_s']}s" if m.get("last_ttft_s") else ""
+            speed += f" · {age_str(m.get('last_call_at') or 0)}" if age_str(m.get("last_call_at") or 0) else ""
+            grid.add_row("Generation speed", speed)
         servers = len(mcp.servers(session.load_settings()))
         skills = len(session.skills(self.cwd, cfg.get("project_instructions", True) is not False))
         grid.add_row("Extras", f"{servers} MCP server{'s' * (servers != 1)} (/mcp) · "
