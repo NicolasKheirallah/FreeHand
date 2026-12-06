@@ -1378,16 +1378,19 @@ class Agent:
         m["reasoning_tokens"] += reasoning
         m["cost_usd"] = round(m["cost_usd"] + cost, 6)
         m["last_context_tokens"] = inp
-        m["last_output_tokens"] = out
-        m["last_latency_s"] = round(float(resp.get("_latency_s") or 0), 3)
+        latency = round(float(resp.get("_latency_s") or 0), 3)
+        if not self._compacting:
+            # A compaction summary is invisible work: it must not pass as the reply's speed.
+            m["last_output_tokens"] = out
+            m["last_latency_s"] = latency
         self.context_est = None
-        m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
+        m["model_latency_s"] = round(m["model_latency_s"] + latency, 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,
                      **({"purpose": "compaction"} if self._compacting else {}),
                      status=resp.get("status"), input_tokens=inp, cached_tokens=cached,
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
-                     latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+                     latency_s=round(latency, 1), incomplete=resp.get("incomplete_details"))
 
     def compaction_event(self, kind: str, **fields: Any) -> None:
         self.journal(kind, **fields)

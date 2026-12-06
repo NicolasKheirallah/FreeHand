@@ -190,15 +190,27 @@ def cost_text(agent: Agent, long: bool = True) -> str:
     return f"${m['cost_usd']:.2f}"
 
 
+def _fmt_rate(out: float, lat: float) -> str:
+    """A tokens/s rate that keeps a decimal where rounding would hide it (slow models), none where it would not."""
+    rate = out / lat
+    return f"{rate:.1f} tok/s" if rate < 10 else f"{rate:.0f} tok/s"
+
+
 def tps_text(agent: Agent) -> str:
-    """The last model call's generation speed; older sessions without it fall back to the session average."""
+    """The last model call's generation speed: all output tokens over its latency, reasoning included."""
     m = agent.meta
     out, lat = m.get("last_output_tokens") or 0, m.get("last_latency_s") or 0
     if out and lat:
-        return f"{out / lat:.0f} tok/s"
+        return _fmt_rate(out, lat)
+    return ""
+
+
+def avg_tps_text(agent: Agent) -> str:
+    """The session's average generation speed; the fallback on sessions from before per-call speed was tracked."""
+    m = agent.meta
     out, lat = m.get("output_tokens") or 0, m.get("model_latency_s") or 0
     if out and lat:
-        return f"{out / lat:.0f} tok/s (avg)"
+        return _fmt_rate(out, lat)
     return ""
 
 
@@ -206,7 +218,11 @@ def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
     cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
     cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
-    tps = f" · {tps_text(agent)}" if tps_text(agent) else ""
+    last, avg = tps_text(agent), avg_tps_text(agent)
+    if last:
+        tps = f" · {last}" + (f" (avg {avg})" if avg and avg != last else "")
+    else:
+        tps = f" · {avg} (avg)" if avg else ""
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
             if window else kfmt(m["last_context_tokens"]))
@@ -226,7 +242,7 @@ def footer_parts(agent: Agent) -> tuple[str, str]:
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
-    tps = tps_text(agent)
+    tps = tps_text(agent) or (avg_tps_text(agent) + " (avg)" if avg_tps_text(agent) else "")
     if tps:
         after.append(tps)
     return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)

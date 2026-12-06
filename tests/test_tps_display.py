@@ -1,11 +1,31 @@
-"""Generation speed: the last model call's tok/s, with a session average for older sessions."""
+"""Generation speed: the last model call's tok/s, the session average, and their surfaces.
+
+Rates count all output tokens over the call's latency, reasoning included; narrowing drops the speed together
+with the cost, never the cost alone; nothing the model sees ever mentions the speed.
+"""
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+
+from prompt_toolkit.data_structures import Size
+from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 from fakes import load_runtime
-from freehand import session, ui
+from freehand import session, style, tui, ui
 from freehand.control import Controller
+
+DARK = style.PALETTES["dark"]
+
+
+class Sized(DummyOutput):
+    def __init__(self, columns: int, rows: int = 40) -> None:
+        self.columns, self.rows = columns, rows
+
+    def get_size(self) -> Size:
+        return Size(rows=self.rows, columns=self.columns)
 
 
 def make_agent(tmp_path):
@@ -13,36 +33,76 @@ def make_agent(tmp_path):
     return mod.Agent(tmp_path / "s")
 
 
+def footer_text(columns):
+    area = tui.InputArea(host=SimpleNamespace(busy=False, palette=DARK, activity=lambda: [],
+                                              footer_parts=lambda: ("m · high", 0.42, "≈$1.23 · 50 tok/s")),
+                         commands={}, files=None, history=InMemoryHistory(), style=style.pt_style(DARK),
+                         input=create_pipe_input().__enter__(), output=Sized(columns))
+    return "".join(t for _, t in area._footer())
+
+
 def test_no_rate_before_any_model_call(tmp_path):
     agent = make_agent(tmp_path)
-    assert ui.tps_text(agent) == ""
-    assert "tok/s" not in ui.status_text(agent)
-    assert "tok/s" not in ui.footer_parts(agent)[1]
+    assert ui.tps_text(agent) == "" and ui.avg_tps_text(agent) == ""
+    assert "tok/s" not in ui.status_text(agent) and "tok/s" not in ui.footer_parts(agent)[1]
+    assert "tok/s" not in agent.status_line()                       # the model never sees the speed
 
 
-def test_last_call_rate_shown_in_status_and_footer(tmp_path):
+def test_last_call_rate_shown_in_status_footer_and_state(tmp_path):
     agent = make_agent(tmp_path)
     agent.account({"usage": {"input_tokens": 100, "output_tokens": 200}, "_latency_s": 4.0})
     assert ui.tps_text(agent) == "50 tok/s"
-    assert "50 tok/s" in ui.status_text(agent)
-    assert "50 tok/s" in ui.footer_parts(agent)[1]
+    assert "50 tok/s" in ui.status_text(agent) and "50 tok/s" in ui.footer_parts(agent)[1]
+    assert "tok/s" not in agent.status_line()
 
 
-def test_zero_latency_never_divides(tmp_path):
+def test_second_call_replaces_the_first(tmp_path):
+    agent = make_agent(tmp_path)
+    agent.account({"usage": {"input_tokens": 100, "output_tokens": 200}, "_latency_s": 4.0})
+    agent.account({"usage": {"input_tokens": 100, "output_tokens": 100}, "_latency_s": 1.0})
+    assert ui.tps_text(agent) == "100 tok/s"
+    assert "100 tok/s (avg 60 tok/s)" in ui.status_text(agent)
+
+
+def test_compaction_summary_keeps_the_replys_speed(tmp_path):
+    agent = make_agent(tmp_path)
+    agent.account({"usage": {"input_tokens": 100, "output_tokens": 200}, "_latency_s": 4.0})
+    agent._compacting = True
+    agent.account({"usage": {"input_tokens": 900, "output_tokens": 30}, "_latency_s": 0.5})
+    agent._compacting = False
+    assert ui.tps_text(agent) == "50 tok/s"                         # the summary's 60 tok/s must not leak
+
+
+def test_zero_latency_and_no_output_never_divide(tmp_path):
     agent = make_agent(tmp_path)
     agent.account({"usage": {"input_tokens": 10, "output_tokens": 10}, "_latency_s": 0})
     assert ui.tps_text(agent) == ""
+    agent.account({"usage": {"input_tokens": 10, "output_tokens": 0}, "_latency_s": 2.0})
+    assert ui.tps_text(agent) == ""
+
+
+def test_slow_rates_keep_a_decimal(tmp_path):
+    agent = make_agent(tmp_path)
+    agent.account({"usage": {"input_tokens": 10, "output_tokens": 11}, "_latency_s": 2.5})
+    assert ui.tps_text(agent) == "4.4 tok/s"
 
 
 def test_old_sessions_fall_back_to_the_session_average(tmp_path):
     agent = make_agent(tmp_path)
     agent.meta.update(output_tokens=300, model_latency_s=6.0)
-    assert ui.tps_text(agent) == "50 tok/s (avg)"
+    assert ui.tps_text(agent) == "" and ui.avg_tps_text(agent) == "50 tok/s"
+    assert "50 tok/s (avg)" in ui.status_text(agent) and "50 tok/s (avg)" in ui.footer_parts(agent)[1]
 
 
-def test_state_exposes_tps(tmp_path):
+def test_narrowing_never_keeps_the_speed_without_the_cost():
+    for columns in range(40, 130):
+        shown = footer_text(columns)
+        assert not ("tok/s" in shown and "$" not in shown)
+
+
+def test_state_exposes_both_rates(tmp_path):
     d = session.create(tmp_path, interactive=True)
     c = Controller(d, Path(session.info(d)["cwd"]))
-    assert c.state()["tps"] == ""
+    assert c.state()["tps"] == "" and c.state()["avg_tps"] == ""
     c.agent.account({"usage": {"input_tokens": 10, "output_tokens": 100}, "_latency_s": 2.0})
-    assert c.state()["tps"] == "50 tok/s"
+    assert c.state()["tps"] == "50 tok/s" and c.state()["avg_tps"] == "50 tok/s"
