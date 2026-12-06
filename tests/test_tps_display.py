@@ -50,7 +50,9 @@ def test_no_rate_before_any_model_call(tmp_path):
 
 def test_last_call_rate_shown_in_status_footer_and_state(tmp_path):
     agent = make_agent(tmp_path)
+    assert agent.meta["last_call_at"] == 0
     agent.account({"usage": {"input_tokens": 100, "output_tokens": 200}, "_latency_s": 4.0})
+    assert agent.meta["last_call_at"] > 0
     assert ui.tps_text(agent) == "50 tok/s"
     assert "50 tok/s" in ui.status_text(agent) and "50 tok/s" in ui.footer_parts(agent)[1]
     assert "tok/s" not in agent.status_line()
@@ -67,9 +69,11 @@ def test_second_call_replaces_the_first(tmp_path):
 def test_compaction_summary_keeps_the_replys_speed(tmp_path):
     agent = make_agent(tmp_path)
     agent.account({"usage": {"input_tokens": 100, "output_tokens": 200}, "_latency_s": 4.0})
+    at = agent.meta["last_call_at"]
     agent._compacting = True
     agent.account({"usage": {"input_tokens": 900, "output_tokens": 30}, "_latency_s": 0.5})
     agent._compacting = False
+    assert agent.meta["last_call_at"] == at
     assert ui.tps_text(agent) == "50 tok/s"                         # the summary's 60 tok/s must not leak
 
 
@@ -103,6 +107,7 @@ def test_narrowing_never_keeps_the_speed_without_the_cost():
 def test_state_exposes_both_rates(tmp_path):
     d = session.create(tmp_path, interactive=True)
     c = Controller(d, Path(session.info(d)["cwd"]))
-    assert c.state()["tps"] == "" and c.state()["avg_tps"] == ""
+    assert c.state()["tps"] == "" and c.state()["avg_tps"] == "" and c.state()["tps_at"] == 0
     c.agent.account({"usage": {"input_tokens": 10, "output_tokens": 100}, "_latency_s": 2.0})
     assert c.state()["tps"] == "50 tok/s" and c.state()["avg_tps"] == "50 tok/s"
+    assert c.state()["tps_at"] > 0

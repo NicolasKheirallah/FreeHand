@@ -723,6 +723,7 @@ class Agent:
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
             "cost_usd": 0.0,
             "last_context_tokens": 0, "model_latency_s": 0.0, "last_output_tokens": 0, "last_latency_s": 0.0,
+            "last_call_at": 0.0,
             "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
@@ -1383,6 +1384,7 @@ class Agent:
             # A compaction summary is invisible work: it must not pass as the reply's speed.
             m["last_output_tokens"] = out
             m["last_latency_s"] = latency
+            m["last_call_at"] = round(now(), 3)
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + latency, 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,

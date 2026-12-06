@@ -2641,9 +2641,13 @@ function drawModel() {
   chip.replaceChildren(modelName(model, modelLabel(model)));
   const offered = effortsFor(model);
   if (effort && offered.length) chip.append(el("span", "effort", effortName(effort, offered)));
+  // The last reply's generation speed, always with what it means: all output tokens over the call's latency,
+  // reasoning included. The average covers the session; both come from completed calls, never a live estimate.
+  const speed = from.tps ? `${from.tps}${from.avg_tps && from.avg_tps !== from.tps ? ` (avg ${from.avg_tps})` : ""}` : "";
+  if (speed) chip.append(el("span", "tps", from.tps));
   chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
-  view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
+  view.state?.account || "", speed ? `Generation speed: ${speed}` : ""].filter(Boolean).join("\n");
   chip.append(icon("down"));
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
