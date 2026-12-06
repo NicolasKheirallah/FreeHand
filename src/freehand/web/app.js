@@ -1081,6 +1081,7 @@ function tick() {
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
   if (view.tool) view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  drawHintRate();
 }
 setInterval(tick, 1000);
 const working = (label) => { view.label = label; tick(); };
@@ -2672,15 +2673,10 @@ function drawModel() {
   const speedNote = !speed ? "" : `Generation speed: ${speed}`
     + (from.visible_tps && from.visible_tps !== from.tps ? ` (${from.visible_tps} visible)` : "")
     + (from.last_ttft_s ? `, first token ${from.last_ttft_s}s` : "");
-  if (speed && showSpeed) {
-    const tps = el("span", "tps", from.tps);
-    tps.setAttribute("role", "img");
-    tps.setAttribute("aria-label", `Generation speed ${from.tps}`);
-    chip.append(tps);
-  }
+  void speed;
   chip.title = [model, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
-  view.state?.account || "", speedNote].filter(Boolean).join("\n");
+  view.state?.account || "", showSpeed ? speedNote : ""].filter(Boolean).join("\n");
   chip.append(icon("down"));
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
@@ -2695,7 +2691,25 @@ function hint() {
       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
-  $("hint").replaceChildren(el("span", "", left));
+  const rate = el("span", "dim");
+  rate.id = "hint-rate";
+  $("hint").replaceChildren(el("span", "", left), rate);
+  drawHintRate();
+}
+
+// The board pulse: while the turn runs, the estimated speed right now; once it lands, the exact last reply.
+// Refreshed by the same second tick as the Working line, so it goes quiet on its own when words stop.
+function drawHintRate() {
+  const node = $("hint-rate");
+  if (!node) return;
+  const st = view.state;
+  let text = "";
+  if (st && st.show_tps !== false) {
+    if (atWork(st)) text = streamRate();
+    else if (st.tps) text = `${st.tps} last reply`;
+  }
+  const next = text ? ` · ${text}` : "";
+  if (node.textContent !== next) node.textContent = next;
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
