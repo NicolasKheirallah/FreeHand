@@ -722,7 +722,8 @@ class Agent:
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
             "cost_usd": 0.0,
-            "last_context_tokens": 0, "model_latency_s": 0.0, "throttle_waits": 0, "throttle_wait_s": 0.0,
+            "last_context_tokens": 0, "model_latency_s": 0.0, "last_output_tokens": 0, "last_latency_s": 0.0,
+            "throttle_waits": 0, "throttle_wait_s": 0.0,
             "tool_calls": 0, "bash_calls": 0, "patches": 0, "images": 0,
             "restarts": 0, "crashes": 0, "transcript_edits": 0, "config_reloads": 0, "prompt_reloads": 0,
             "src_hash": "", "transcript_sha": "", "version": VERSION, "cost_known": True,
@@ -1377,6 +1378,8 @@ class Agent:
         m["reasoning_tokens"] += reasoning
         m["cost_usd"] = round(m["cost_usd"] + cost, 6)
         m["last_context_tokens"] = inp
+        m["last_output_tokens"] = out
+        m["last_latency_s"] = round(float(resp.get("_latency_s") or 0), 3)
         self.context_est = None
         m["model_latency_s"] = round(m["model_latency_s"] + float(resp.get("_latency_s") or 0), 1)
         self.journal("model_call", request=self._req, model=resp.get("model"), request_model=priced,

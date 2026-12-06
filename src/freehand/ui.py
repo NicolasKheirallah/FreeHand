@@ -190,15 +190,28 @@ def cost_text(agent: Agent, long: bool = True) -> str:
     return f"${m['cost_usd']:.2f}"
 
 
+def tps_text(agent: Agent) -> str:
+    """The last model call's generation speed; older sessions without it fall back to the session average."""
+    m = agent.meta
+    out, lat = m.get("last_output_tokens") or 0, m.get("last_latency_s") or 0
+    if out and lat:
+        return f"{out / lat:.0f} tok/s"
+    out, lat = m.get("output_tokens") or 0, m.get("model_latency_s") or 0
+    if out and lat:
+        return f"{out / lat:.0f} tok/s (avg)"
+    return ""
+
+
 def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
     cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
     cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
+    tps = f" · {tps_text(agent)}" if tps_text(agent) else ""
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
             if window else kfmt(m["last_context_tokens"]))
     return (f"{cfg['model']} · {cfg.get('reasoning_effort')} · context {used} · "
-            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}")
+            f"session in {kfmt(m['input_tokens'])}{cached} out {kfmt(m['output_tokens'])}{cost}{tps}")
 
 
 def context_share(agent: Agent) -> float | None:
@@ -213,6 +226,9 @@ def footer_parts(agent: Agent) -> tuple[str, str]:
     after = []
     if cost_text(agent, long=False) and m.get("cost_usd", 0) >= 0.01:
         after.append(cost_text(agent, long=False))
+    tps = tps_text(agent)
+    if tps:
+        after.append(tps)
     return f"{cfg.get('model')} · {cfg.get('reasoning_effort')}", " · ".join(after)
 
 
