@@ -25,6 +25,7 @@ from typing import Any
 from rich import box
 from rich._loop import loop_first
 from rich.console import COLOR_SYSTEMS, Console, Group
+from rich.containers import Lines
 from rich.markdown import (
     CodeBlock,
     Heading,
@@ -43,7 +44,7 @@ from freehand import (__version__, brand, cli, connections, export, hooks, input
                       usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
-from freehand.snapshots import SnapshotError, Snapshots
+from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -118,7 +119,8 @@ NOT_VERBS = {"anything", "billing", "ceiling", "evening", "everything", "morning
 def compaction_note(data: dict[str, Any]) -> str:
     if data.get("error"):
         return "Context compaction skipped: " + str(data["error"])
-    return (f"Context compacted: {int(data.get('tokens_before') or 0):,} → "
+    head = "Context nearly full, compacted as a fallback" if data.get("fallback") else "Context compacted"
+    return (f"{head}: {int(data.get('tokens_before') or 0):,} → "
             f"~{int(data.get('estimated_tokens_after') or 0):,} tokens; original transcript archived")
 
 
@@ -358,7 +360,7 @@ class Md(Markdown):
 
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
-        super().__init__(text, code_theme=code_theme, hyperlinks=False)
+        super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
 
 
 class Deferred:
@@ -437,6 +439,12 @@ def plain_line(line: str) -> str:
     return ESCAPES.sub("", line.expandtabs(4))
 
 
+def clean(text: Any) -> str:
+    """Text from the model or a command with terminal control sequences removed: written raw, they act on the
+    terminal (clear the screen, move the cursor, set the clipboard) instead of being read. Newlines and tabs stay."""
+    return ESCAPES.sub("", str(text))
+
+
 def paste_lines(data: str) -> int:
     """Lines in pasted text as an editor counts them: a newline at the end starts no line of its own."""
     return data.rstrip("\n").count("\n") + 1
@@ -473,10 +481,47 @@ def tail_lines(body: str, limit: int, hint: str = "") -> list[str]:
     return [f"… +{len(lines) - limit + 1} earlier lines{hint}"] + lines[-(limit - 1):]
 
 
+_rich_wrap = Text.wrap
+
+
+def _wrap(self: Text, console: Console, width: int, **kwargs: Any) -> Lines:
+    """Text.wrap, and on the full screen a mark at the end of each line it wrapped, which a copy joins to the next
+    (rich wraps a line of the text on its own and does not say where it did)."""
+    if not isinstance(console.file, tui.ScreenLog):
+        return _rich_wrap(self, console, width, **kwargs)
+    out = Lines()
+    for piece in self.split(allow_blank=True):
+        lines = list(_rich_wrap(piece, console, width, **kwargs))
+        if len(lines) > 1:
+            source = piece.copy()
+            source.expand_tabs(kwargs.get("tab_size", 8))
+            text, at = source.plain, 0
+            for k, line in enumerate(lines[:-1]):
+                shown, after = line.plain.strip(), lines[k + 1].plain.strip()
+                if not shown or not after:
+                    continue
+                at = text.find(shown, at)
+                end = at + len(shown) if at >= 0 else -1
+                nxt = text.find(after, end) if end >= 0 else -1
+                mark = tui.WRAP_JOIN if nxt == end >= 0 else tui.WRAP_SPACE
+                at = max(nxt, 0)
+                cut = len(line.plain.rstrip())
+                head, tail = line.divide([cut]) if cut < len(line) else (line, Text())
+                head.append(mark)
+                head.append_text(tail)
+                lines[k] = head
+        out.extend(lines)
+    return out
+
+
+Text.wrap = _wrap  # type: ignore[method-assign]
+
+
 def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) -> Text:
     """*body* rendered beside *mark* (before its first line) and *rest* (before the others; blank by default),
     without padding: no trailing spaces, and no blank lines above or below (rich puts them around lists and tables)."""
     rest = rest if rest is not None else Text(" " * mark.cell_len)
+    screen = isinstance(console.file, tui.ScreenLog)
     rows = []
     for line in console.render_lines(body, console.options.update(width=max(console.width - mark.cell_len, 10)), pad=False):
         segs = [seg for seg in line if not seg.control]
@@ -494,6 +539,8 @@ def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) ->
         if i:
             out.append("\n")
         out.append_text(mark if i == 0 else rest)
+        if screen:                         # a copy starts after it: the thread and the › are not the text
+            out.append(tui.TEXT_START)
         for seg in segs:
             out.append(seg.text, seg.style)
     return out
@@ -695,7 +742,7 @@ class Renderer:
         for i, line in enumerate(lines):
             t.append("\n" if i else "")
             t.append(indent, style="rule")
-            t.append(self.fit(line, len(INDENT) + 1), style=style_)
+            t.append(self.fit(clean(line), len(INDENT) + 1), style=style_)
         return t
 
     # ---- streamed text ------------------------------------------------------------------------------------------ #
@@ -748,7 +795,7 @@ class Renderer:
         if kind == "reasoning":
             self.flush_md()
             if line.strip():
-                self.c.print(self.threaded(Text(line, style="dim italic"), Text(PIPE + " ", style="rule")))
+                self.c.print(self.threaded(Text(clean(line), style="dim italic"), Text(PIPE + " ", style="rule")))
             return
         stripped = line.strip()
         if stripped.startswith(("```", "~~~")):
@@ -874,11 +921,11 @@ class Renderer:
             return
         self.close_line()
         self.gap("reasoning")
-        self.c.print(Text(" ◇ " + (past_tense(title) if finished else title)))
+        self.c.print(Text(" ◇ " + clean(past_tense(title) if finished else title)))
         if self.thinking == "full":
             for line in body.splitlines():
                 if line.strip():                          # under its title, which starts a cell left of a reply
-                    self.c.print(self.threaded(Text(line, style="dim italic"), Text(PIPE + " ", style="rule")))
+                    self.c.print(self.threaded(Text(clean(line), style="dim italic"), Text(PIPE + " ", style="rule")))
         self.spinner.start("thinking")
 
     # ---- people ------------------------------------------------------------------------------------------------- #
@@ -888,7 +935,7 @@ class Renderer:
         lines = text.splitlines() or [""]
         if len(lines) > 12:            # the end stays in sight: a question asked after a long paste is there
             lines = lines[:6] + [f"… {len(lines) - 9} more lines"] + lines[-3:]
-        body = Text("\n".join(lines), style="bold")
+        body = Text("\n".join(clean(line) for line in lines), style="bold")
         for label in attachments or []:
             body.append("\n⎿  " + label, style="dim")
         # a shaded band across the full width sets what you sent apart from the thread (the input stays clear)
@@ -906,12 +953,12 @@ class Renderer:
         not to the model, and its answer follows right under it."""
         self.close_line()
         self.gap("command", aside=True)
-        self.c.print(Deferred(lambda: gutter(self.c, Text(" › ", style="accent.bold"), Text(text))))
+        self.c.print(Deferred(lambda: gutter(self.c, Text(" › ", style="accent.bold"), Text(clean(text)))))
 
     def shell(self, command: str, rc: int, output: str) -> None:
         self.gap("shell")
         head = Text(" ! ", style="shell.bold")
-        head.append(command, style="shell")
+        head.append(clean(command), style="shell")
         self.c.print(head)
         # your own command between turns has no thread to hang on
         # you ran it to see it: most of a screen of it stays in sight, not the model's six lines
@@ -929,7 +976,7 @@ class Renderer:
     def notice(self, text: str, style_: str = "dim") -> None:
         self.close_line()
         self.gap("notice", aside=True)
-        self.c.print(self.threaded(Text(text, style=style_)))
+        self.c.print(self.threaded(Text(clean(text), style=style_)))
 
     def interrupted(self) -> None:
         if self.group and self.group.calls and self.group.calls[-1]["result"] is None:
@@ -944,7 +991,7 @@ class Renderer:
         """A tool call as (style, text) pieces that fit in *room* cells: $ and the command (its first line, cut
         where the room ends), or the tool's name and arguments."""
         if name == "bash":
-            lines = str(args.get("command", "")).strip().splitlines() or [""]
+            lines = clean(args.get("command", "")).strip().splitlines() or [""]
             notes = []
             if len(lines) > 1:
                 notes.append(("dim", f" +{len(lines) - 1} line{'s' * (len(lines) > 2)}"))
@@ -955,7 +1002,7 @@ class Renderer:
                 pass
             room -= 2 + sum(len(text) for _, text in notes)
             return [("shell", "$ "), ("", tui.fit(lines[0], max(room, 12))), *notes]
-        shown = tui.fit(json.dumps(args, ensure_ascii=False), max(room - len(str(name)) - 2, 12))
+        shown = tui.fit(clean(json.dumps(args, ensure_ascii=False)), max(room - len(str(name)) - 2, 12))
         return [("bold", str(name)), ("", f"({shown})")]
 
     def header(self, name: str, args: dict[str, Any], meta: Text | None = None,
@@ -1067,7 +1114,7 @@ class Renderer:
         for line in tail_lines(body, FAILED_LINES, hint):
             t.append("\n")
             t.append(PIPE + "      ", style="rule")
-            t.append(self.fit(line, 9), style="dim")
+            t.append(self.fit(clean(line), 9), style="dim")
         return t
 
     def group_detail(self, g: Commands) -> Text:
@@ -1088,7 +1135,7 @@ class Renderer:
             for line in str(c["args"].get("command", "")).strip().splitlines()[1:]:
                 t.append("\n")
                 t.append(PIPE + "  ", style="rule")
-                t.append(self.fit("  " + line.expandtabs(4), 5))
+                t.append(self.fit(clean("  " + line.expandtabs(4)), 5))
             if c["result"] is None and not body.strip():
                 continue
             lines = body.rstrip("\n").splitlines() or ["(no output)"]
@@ -1097,7 +1144,7 @@ class Renderer:
             for line in lines:
                 t.append("\n")
                 t.append(INDENT, style="rule")
-                t.append(self.fit(line, len(INDENT) + 1), style="dim")
+                t.append(self.fit(clean(line), len(INDENT) + 1), style="dim")
         return t
 
     def result(self, name: str, args: dict[str, Any], ok: bool, lines: list[str]) -> None:
@@ -1118,7 +1165,7 @@ class Renderer:
             if status:
                 out.append("\n")
                 out.append(indent, style="rule")
-                out.append(status, style="err")
+                out.append(clean(status), style="err")
             return out
         self.c.print(Deferred(build))
 
@@ -1631,7 +1678,7 @@ class Interactive:
                 # the conversation stays in the terminal's scrollback, as other coding agents leave it: on the
                 # alternate screen it went with it, and nothing of the session was left to scroll back to or find
                 for line in self.log.lines[-SCROLLBACK_LINES:]:
-                    sys.stdout.write(line.rsplit("\r", 1)[-1] + "\x1b[0m\n")
+                    sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
 
@@ -1981,6 +2028,7 @@ class Interactive:
             return False
         ready.wait()
         self.agent.tools_gate = None
+        self.finish_snapshot()
         if self.snaps.disabled and not self.snap_warned:
             self.renderer.notice(self.snaps.disabled, "warn")
             self.snap_warned = True
@@ -2059,7 +2107,7 @@ class Interactive:
             self.asking = None
 
     def say(self, text: str, style_: str = "") -> None:
-        self.renderer.info(Text(text, style=style_))
+        self.renderer.info(Text(clean(text), style=style_))
 
     # ---- rewind (Esc Esc) ------------------------------------------------------------------------------------------ #
     def messages(self) -> list[dict[str, Any]]:
@@ -2126,7 +2174,12 @@ class Interactive:
         listing = ", ".join(p for _, p in changes[:20]) + (f" and {len(changes) - 20} more" if len(changes) > 20 else "")
         if "code" in what and record:
             try:
-                self.snaps.restore_to(record["commit"])
+                try:
+                    self.snaps.restore_to(record["commit"])
+                except SnapshotConflict as exc:
+                    if not self.overwrite_ok(exc):
+                        return
+                    self.snaps.restore_to(record["commit"], force=True)
             except SnapshotError as exc:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
@@ -2164,10 +2217,48 @@ class Interactive:
         if self.agent.items:
             self.replay(resumed=False, every=every)
 
+    def finish_snapshot(self) -> None:
+        """The turn's end, as the browser records it: undo and rewind then take back only the turn's own edits."""
+        entries = [] if self.snaps.disabled else self.snaps.entries()
+        if entries and not entries[-1].get("end"):
+            try:
+                self.snaps.finish(entries[-1]["commit"], self.snaps.diff(entries[-1]["commit"], max_chars=0)["to"])
+            except SnapshotError:
+                pass
+
+    def overwrite_ok(self, exc: SnapshotConflict) -> bool:
+        self.say(str(exc), "warn")
+        # No first: Enter by habit must not overwrite the person's own work
+        return self.select("Overwrite those changes too?", [("No, keep my changes", "nothing is restored"),
+                                                           ("Yes, overwrite them", "/undo right after puts them back")],
+                           filterable=False) == 1
+
+    def put_back(self) -> bool:
+        """After a forced rewind: offer the person's overwritten changes back. True when that was the undo."""
+        before, paths = self.snaps.overwritten or ("", [])
+        self.snaps.overwritten = None
+        listing = ", ".join(paths[:20]) + (f" and {len(paths) - 20} more" if len(paths) > 20 else "")
+        if not paths or self.select(f"Put back your changes to {tui.fit(listing, 60)} that the rewind replaced?",
+                                    [("No, undo the last turn instead", ""), ("Yes, put them back", "")],
+                                    filterable=False) != 1:
+            return False
+        try:
+            done = self.snaps.restore_paths(before, paths)
+        except SnapshotError as exc:
+            self.say(f"The files could not be restored: {exc}", "err")
+            return True
+        if done:
+            files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
+            self.agent.notes.append(f"[harness] the user put back their own changes to these files: {files}.")
+        self.say(f"Put back {len(done)} file{'s' * (len(done) != 1)}.", "dim")
+        return True
+
     def undo(self) -> None:
         self._wait_snapshot()
         if self.snaps.disabled:
             self.say(self.snaps.disabled, "warn")
+            return
+        if self.snaps.overwritten and self.put_back():
             return
         entries = self.snaps.entries()
         if not entries:
@@ -2193,7 +2284,12 @@ class Interactive:
             self.say("Kept.", "dim")
             return
         try:
-            _, done = self.snaps.undo() or (None, [])
+            try:
+                _, done = self.snaps.undo() or (None, [])
+            except SnapshotConflict as exc:
+                if not self.overwrite_ok(exc):
+                    return
+                _, done = self.snaps.undo(force=True) or (None, [])
         except SnapshotError as exc:
             self.say(f"The files could not be restored: {exc}", "err")
             return
@@ -2520,7 +2616,14 @@ class Interactive:
             return not missing
         if pick == 4:
             import argparse
-            cli.login_copilot(argparse.Namespace(no_browser=False, default=True))
+            from freehand.runtime import copilot
+            # The question `freehand login copilot` asks, put before any device code is shown.
+            if self.select("Keep the GitHub sign-in in a file?", [("Continue", "shows a GitHub device code next"),
+                                                                 ("Cancel", "nothing is saved")],
+                           filterable=False, subtitle=copilot.storage_notice()) == 0:
+                cli.login_copilot(argparse.Namespace(no_browser=False, default=True, allow_plaintext=True))
+            else:
+                self.say("Copilot sign-in cancelled; nothing was saved.", "dim")
         elif pick == 0:
             self.login_chatgpt()
         elif pick in (1, 2):

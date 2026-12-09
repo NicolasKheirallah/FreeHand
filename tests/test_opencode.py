@@ -156,7 +156,7 @@ def test_model_lists_are_asked_for_with_freehands_name_not_urllibs(monkeypatch):
         seen["agent"] = request.get_header("User-agent")
         return Reply(json.dumps(LISTING).encode())
     monkeypatch.setattr(auth.urllib.request, "urlopen", urlopen)
-    assert auth.list_models(KEY, GO) and seen["agent"] == "freehand"
+    assert auth.list_models(KEY, GO) and seen["agent"] == auth.USER_AGENT
 
 
 class Reply(io.BytesIO):
