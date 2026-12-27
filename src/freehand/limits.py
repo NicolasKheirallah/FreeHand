@@ -39,6 +39,7 @@ CODEX_INSTALL = "npm install -g @openai/codex"
 CODEX_LOGIN = "codex login"
 OPENCODE_USAGE = f"{session.OPENCODE_GO_BASE}/v1/usage"
 OPENCODE_CONSOLE = "https://opencode.ai/console"
+OPENCODE_INFO = {"source": "OpenCode Go usage API", "manage": OPENCODE_CONSOLE, "service": "OpenCode Go plan"}
 OPENCODE_TIMEOUT_S = 10
 # the usage API's meters and their lengths; the monthly one follows the billing period, a month long
 OPENCODE_WINDOWS = (("rolling", 300), ("weekly", 10080), ("monthly", 43200))
@@ -54,13 +55,21 @@ def find_codex() -> str | None:
     if found:
         return found
     places = [Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    if os.name == "nt":
+        places = [Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "npm"]
     node = shutil.which("node")
     if node:
         places.insert(0, Path(os.path.realpath(node)).parent)
     for place in places:
-        if os.access(place / "codex", os.X_OK):
-            return str(place / "codex")
+        if os.access(place / _program("codex"), os.X_OK):
+            return str(place / _program("codex"))
     return None
+
+
+def _program(name: str) -> str:
+    """The file npm installs for a command: a .cmd on Windows (the file without a suffix beside it is a shell script
+    that Windows cannot start)."""
+    return name + ".cmd" if os.name == "nt" else name
 
 
 def find_npm() -> str | None:
@@ -68,7 +77,7 @@ def find_npm() -> str | None:
     if found:
         return found
     node = shutil.which("node")
-    beside = Path(os.path.realpath(node)).parent / "npm" if node else None
+    beside = Path(os.path.realpath(node)).parent / _program("npm") if node else None
     return str(beside) if beside and os.access(beside, os.X_OK) else None
 
 
@@ -178,7 +187,7 @@ def _instant(value: Any) -> float | None:
 
 def opencode_go(key: str | None) -> dict[str, Any]:
     """The OpenCode Go subscription's allowances, as its usage API reports them for this key."""
-    base = {"source": "OpenCode Go usage API", "manage": OPENCODE_CONSOLE, "service": "OpenCode Go plan"}
+    base = OPENCODE_INFO
     if not key:
         return {**base, "state": "error", "detail": "No OpenCode API key is saved or set."}
     try:
@@ -226,7 +235,10 @@ def read(service: str, fresh: bool = False, *, key_env: str | None = None) -> di
     go = service == "opencode-go"
     key = None
     if go:
-        key = providers.api_key(key_env or session.SERVICES[service]["api_key_env"])
+        try:
+            key = providers.request_key(key_env or session.SERVICES[service]["api_key_env"])
+        except auth.NeedLogin as exc:
+            return {**OPENCODE_INFO, "state": "error", "detail": str(exc), "checked": time.time()}
     key_id = sha256(key.encode()).digest() if key else None
     now = time.time()
     with _lock:

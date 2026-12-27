@@ -190,6 +190,14 @@ def test_go_allowances_become_three_windows_read_with_the_saved_key(monkeypatch)
     assert got["windows"][1]["resets_at"] == 1796601600.0
 
 
+def test_go_usage_rejects_a_malformed_key_before_sending_it(monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", KEY + "\ninvalid")
+    monkeypatch.setattr(auth, "get_json", lambda *a, **kw: pytest.fail("Unexpected usage request"))
+    result = limits.read("opencode-go", fresh=True)
+    assert result["state"] == "error" and "Invalid API key" in result["detail"]
+    assert KEY not in json.dumps(result)
+
+
 def test_go_forbidden_is_shown_only_for_the_active_go_connection(client, monkeypatch):
     monkeypatch.setenv("OPENCODE_API_KEY", KEY)
     monkeypatch.setattr(limits, "_cache", {})
